@@ -44,6 +44,35 @@ function NavIcon({ name }: { name: string }) {
   )
 }
 
+function isValidOptionalUrl(raw: string, schemes: string[]): boolean {
+  const trimmed = raw.trim()
+  if (!trimmed) return true
+  try {
+    const parsed = new URL(trimmed)
+    const proto = parsed.protocol.replace(/:$/, '')
+    return schemes.includes(proto) && Boolean(parsed.hostname) && !parsed.hash
+  } catch {
+    return false
+  }
+}
+
+function hasIncompleteUrl(cfg: Config): boolean {
+  const http = ['http', 'https']
+  const ws = ['ws', 'wss']
+  const proxySchemes = ['http', 'https', 'socks5', 'socks5h']
+  if (!isValidOptionalUrl(cfg.asr.url, ws)) return true
+  if (!isValidOptionalUrl(cfg.llm.base_url, http)) return true
+  if (!isValidOptionalUrl(cfg.registry.url, http)) return true
+  if (cfg.asr.proxy.mode === 'custom' && !isValidOptionalUrl(cfg.asr.proxy.url, proxySchemes)) return true
+  if (cfg.llm.proxy.mode === 'custom' && !isValidOptionalUrl(cfg.llm.proxy.url, proxySchemes)) return true
+  if (cfg.registry.proxy.mode === 'custom' && !isValidOptionalUrl(cfg.registry.proxy.url, proxySchemes)) return true
+  for (const profile of Object.values(cfg.llm.profiles ?? {})) {
+    if (!isValidOptionalUrl(profile.base_url, http)) return true
+    if (profile.proxy?.mode === 'custom' && !isValidOptionalUrl(profile.proxy.url, proxySchemes)) return true
+  }
+  return false
+}
+
 export default function App() {
   const [view, setView] = useState<MainView>('history')
   const [settingsSection, setSettingsSection] = useState<SettingsSection>('hotkey')
@@ -72,6 +101,11 @@ export default function App() {
     }
     const target = latestConfigRef.current
     if (!target) return
+    // 用户正在输入 URL/代理地址半途时暂缓写盘，避免自动保存弹红字打断输入
+    if (hasIncompleteUrl(target)) {
+      setSaveState({ kind: 'saving', text: '等待输入完整地址…' })
+      return
+    }
     writingRef.current = true
     setSaveState({ kind: 'saving', text: '保存中…' })
     try {

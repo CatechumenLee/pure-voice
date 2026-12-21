@@ -257,6 +257,10 @@ impl Config {
         validate_proxy(&self.asr.proxy, "ASR 代理 URL")?;
         validate_proxy(&self.llm.proxy, "LLM 代理 URL")?;
         validate_proxy(&self.registry.proxy, "资源库代理 URL")?;
+        for profile in self.llm.profiles.values() {
+            validate_url(&profile.base_url, &["http", "https"], "LLM 渠道 Base URL")?;
+            validate_proxy(&profile.proxy, "LLM 渠道代理 URL")?;
+        }
         Ok(())
     }
 }
@@ -345,8 +349,9 @@ impl Store {
         Ok(store)
     }
     pub fn config(&self) -> Result<Config> {
-        toml::from_str(&fs::read_to_string(self.root.join("config.toml"))?)
-            .map_err(|_| anyhow::anyhow!("config.toml 格式错误"))
+        let parsed: Config = toml::from_str(&fs::read_to_string(self.root.join("config.toml"))?)
+            .map_err(|_| anyhow::anyhow!("config.toml 格式错误"))?;
+        migrate_config(parsed)
     }
     pub fn save_config(&self, c: &Config) -> Result<()> {
         c.validate()?;
@@ -611,6 +616,20 @@ struct StyleMeta {
     name: String,
 }
 
+fn migrate_config(mut cfg: Config) -> Result<Config> {
+    if cfg.config_version > CURRENT_CONFIG_VERSION {
+        bail!(
+            "config.toml 版本（v{}）高于当前应用支持的版本（v{}），请升级 PureVoice",
+            cfg.config_version,
+            CURRENT_CONFIG_VERSION
+        );
+    }
+    if cfg.config_version == 0 {
+        cfg.config_version = CURRENT_CONFIG_VERSION;
+    }
+    Ok(cfg)
+}
+
 fn valid_id(s: &str) -> bool {
     !s.is_empty()
         && s.len() <= 64
@@ -735,5 +754,30 @@ mod tests {
         assert!(cfg.validate().is_err());
         cfg.llm.proxy.url = "socks5h://127.0.0.1:7890".into();
         assert!(cfg.validate().is_ok());
+
+        // 校验多渠道 profiles 里的 URL 与代理
+        cfg.llm.profiles.get_mut("deepseek").unwrap().base_url = "not-a-url".into();
+        assert!(cfg.validate().is_err());
+        cfg.llm.profiles.get_mut("deepseek").unwrap().base_url = "https://api.deepseek.com/v1".into();
+        cfg.llm.profiles.get_mut("deepseek").unwrap().proxy = Proxy {
+            mode: ProxyMode::Custom,
+            url: "ftp://bad".into(),
+        };
+        assert!(cfg.validate().is_err());
+        cfg.llm.profiles.get_mut("deepseek").unwrap().proxy.mode = ProxyMode::Direct;
+        assert!(cfg.validate().is_ok());
+
+        // 校验 config_version 迁移与防降级保护
+        let mut legacy = Config {
+            config_version: 0,
+            ..Config::default()
+        };
+        legacy = migrate_config(legacy).unwrap();
+        assert_eq!(legacy.config_version, CURRENT_CONFIG_VERSION);
+        let future = Config {
+            config_version: CURRENT_CONFIG_VERSION + 1,
+            ..Config::default()
+        };
+        assert!(migrate_config(future).is_err());
     }
 }

@@ -157,6 +157,23 @@ async fn read_bounded(response: reqwest::Response, limit: usize) -> Result<Vec<u
     Ok(bytes.to_vec())
 }
 
+fn describe_network_error(error: reqwest::Error, action: &str) -> anyhow::Error {
+    if error.is_timeout() {
+        anyhow!("{action}超时，请检查网络或代理设置")
+    } else if error.is_connect() {
+        anyhow!("{action}连接失败（DNS、网络或代理不可达）")
+    } else {
+        let reason = if error.is_decode() {
+            "响应解码异常"
+        } else if error.is_request() {
+            "请求或代理配置异常"
+        } else {
+            "网络通信异常"
+        };
+        anyhow!("{action}失败（{reason}）")
+    }
+}
+
 pub async fn list_packs(
     cfg: &Registry,
     query: &str,
@@ -179,7 +196,7 @@ pub async fn list_packs(
         .get(url)
         .send()
         .await
-        .map_err(|_| anyhow!("无法连接风格资源库"))?;
+        .map_err(|e| describe_network_error(e, "拉取风格资源库列表"))?;
     let bytes = read_bounded(resp, MAX_LIST_BYTES).await?;
     serde_json::from_slice(&bytes).map_err(|_| anyhow!("资源库列表格式不兼容"))
 }
@@ -194,7 +211,7 @@ pub async fn pack_detail(cfg: &Registry, pack_id: &str) -> Result<PackDetail> {
         .get(url)
         .send()
         .await
-        .map_err(|_| anyhow!("无法读取风格包详情"))?;
+        .map_err(|e| describe_network_error(e, "读取风格包详情"))?;
     let bytes = read_bounded(resp, MAX_LIST_BYTES).await?;
     serde_json::from_slice(&bytes).map_err(|_| anyhow!("风格包详情格式不兼容"))
 }
@@ -209,7 +226,7 @@ pub async fn fetch_pack_for_import(cfg: &Registry, pack_id: &str) -> Result<Impo
         .get(download_url)
         .send()
         .await
-        .map_err(|_| anyhow!("无法连接风格资源库下载风格包"))?;
+        .map_err(|e| describe_network_error(e, "下载风格包"))?;
     let status = resp.status();
     if matches!(
         status,
