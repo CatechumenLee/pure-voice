@@ -1,0 +1,20 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "PureVoice",
+  "version": "0.1.0",
+  "identifier": "app.purevoice.desktop",
+  "build": {
+    "beforeDevCommand": "npm run dev",
+    "devUrl": "http://127.0.0.1:1420",
+    "beforeBuildCommand": "npm run build",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "windows": [
+      { "label": "main", "title": "PureVoice", "url": "index.html", "width": 1060, "height": 720, "minWidth": 760, "minHeight": 540, "visible": false, "center": true },
+      { "label": "overlay", "title": "PureVoice", "url": "overlay.html", "width": 320, "height": 46, "visible": false, "focus": false, "focusable": false, "decorations": false, "transparent": true, "resizable": false, "alwaysOnTop": true, "skipTaskbar": true, "shadow": false }
+    ],
+    "security": { "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src ipc: http://ipc.localhost" }
+  },
+  "bundle": { "active": true, "targets": "nsis", "icon": ["icons/icon.png", "icons/icon.ico"] }
+}

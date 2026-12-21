@@ -1,0 +1,13 @@
+node_modules/
+dist/
+target/
+src-tauri/gen/
+.env
+.env.*
+*.log
+/config.toml
+/hotwords.txt
+/history.jsonl
+/stats.json
+/.purevoice/
+闪电说语音识别Rust复刻方案.md
