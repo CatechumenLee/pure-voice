@@ -56,21 +56,77 @@ function isValidOptionalUrl(raw: string, schemes: string[]): boolean {
   }
 }
 
-function hasIncompleteUrl(cfg: Config): boolean {
+function sanitizeOptionalUrl(
+  next: string,
+  fallback: string | undefined,
+  schemes: string[],
+  onSkipped: () => void,
+): string {
+  if (isValidOptionalUrl(next, schemes)) return next
+  onSkipped()
+  if (fallback && isValidOptionalUrl(fallback, schemes)) return fallback
+  return ''
+}
+
+function sanitizeProxy(
+  next: Config['asr']['proxy'],
+  fallback: Config['asr']['proxy'] | undefined,
+  onSkipped: () => void,
+): Config['asr']['proxy'] {
+  if (next.mode !== 'custom') return next
+  const proxySchemes = ['http', 'https', 'socks5', 'socks5h']
+  if (isValidOptionalUrl(next.url, proxySchemes)) return next
+  onSkipped()
+  const safeUrl =
+    fallback?.url && isValidOptionalUrl(fallback.url, proxySchemes) ? fallback.url : ''
+  return { ...next, url: safeUrl }
+}
+
+/**
+ * 仅对尚未输完的 URL / 自定义代理字段回退到上次已保存的合法值，
+ * 确保其他设置（热键、风格、开关、主题等）永远可以正常自动落盘。
+ */
+function sanitizeConfigForSave(
+  target: Config,
+  lastSaved: Config | null,
+): { payload: Config; hasPartialUrl: boolean } {
   const http = ['http', 'https']
   const ws = ['ws', 'wss']
-  const proxySchemes = ['http', 'https', 'socks5', 'socks5h']
-  if (!isValidOptionalUrl(cfg.asr.url, ws)) return true
-  if (!isValidOptionalUrl(cfg.llm.base_url, http)) return true
-  if (!isValidOptionalUrl(cfg.registry.url, http)) return true
-  if (cfg.asr.proxy.mode === 'custom' && !isValidOptionalUrl(cfg.asr.proxy.url, proxySchemes)) return true
-  if (cfg.llm.proxy.mode === 'custom' && !isValidOptionalUrl(cfg.llm.proxy.url, proxySchemes)) return true
-  if (cfg.registry.proxy.mode === 'custom' && !isValidOptionalUrl(cfg.registry.proxy.url, proxySchemes)) return true
-  for (const profile of Object.values(cfg.llm.profiles ?? {})) {
-    if (!isValidOptionalUrl(profile.base_url, http)) return true
-    if (profile.proxy?.mode === 'custom' && !isValidOptionalUrl(profile.proxy.url, proxySchemes)) return true
+  let hasPartialUrl = false
+  const markSkipped = () => {
+    hasPartialUrl = true
   }
-  return false
+
+  const nextProfiles: Config['llm']['profiles'] = {}
+  for (const [id, profile] of Object.entries(target.llm.profiles ?? {})) {
+    const prev = lastSaved?.llm.profiles?.[id]
+    nextProfiles[id] = {
+      ...profile,
+      base_url: sanitizeOptionalUrl(profile.base_url, prev?.base_url, http, markSkipped),
+      proxy: sanitizeProxy(profile.proxy, prev?.proxy, markSkipped),
+    }
+  }
+
+  const payload: Config = {
+    ...target,
+    asr: {
+      ...target.asr,
+      url: sanitizeOptionalUrl(target.asr.url, lastSaved?.asr.url, ws, markSkipped),
+      proxy: sanitizeProxy(target.asr.proxy, lastSaved?.asr.proxy, markSkipped),
+    },
+    llm: {
+      ...target.llm,
+      base_url: sanitizeOptionalUrl(target.llm.base_url, lastSaved?.llm.base_url, http, markSkipped),
+      proxy: sanitizeProxy(target.llm.proxy, lastSaved?.llm.proxy, markSkipped),
+      profiles: nextProfiles,
+    },
+    registry: {
+      ...target.registry,
+      url: sanitizeOptionalUrl(target.registry.url, lastSaved?.registry.url, http, markSkipped),
+      proxy: sanitizeProxy(target.registry.proxy, lastSaved?.registry.proxy, markSkipped),
+    },
+  }
+  return { payload, hasPartialUrl }
 }
 
 export default function App() {
@@ -85,6 +141,7 @@ export default function App() {
 
   // 串行防抖自动保存队列，保证多次快速改动按最终状态可靠落盘
   const latestConfigRef = useRef<Config | null>(null)
+  const lastSavedConfigRef = useRef<Config | null>(null)
   const timerRef = useRef<number | null>(null)
   const fadeRef = useRef<number | null>(null)
   const writingRef = useRef(false)
@@ -101,20 +158,22 @@ export default function App() {
     }
     const target = latestConfigRef.current
     if (!target) return
-    // 用户正在输入 URL/代理地址半途时暂缓写盘，避免自动保存弹红字打断输入
-    if (hasIncompleteUrl(target)) {
-      setSaveState({ kind: 'saving', text: '等待输入完整地址…' })
-      return
-    }
+    const { payload, hasPartialUrl } = sanitizeConfigForSave(target, lastSavedConfigRef.current)
     writingRef.current = true
     setSaveState({ kind: 'saving', text: '保存中…' })
     try {
-      await api.saveConfig(target)
-      setSaveState({ kind: 'saved', text: '已自动保存' })
-      if (fadeRef.current !== null) window.clearTimeout(fadeRef.current)
-      fadeRef.current = window.setTimeout(() => {
-        setSaveState(prev => (prev.kind === 'saved' ? { kind: 'idle', text: '' } : prev))
-      }, 1600)
+      await api.saveConfig(payload)
+      lastSavedConfigRef.current = payload
+      if (hasPartialUrl) {
+        if (fadeRef.current !== null) window.clearTimeout(fadeRef.current)
+        setSaveState({ kind: 'saving', text: '已保存其他设置（有地址待补全）' })
+      } else {
+        setSaveState({ kind: 'saved', text: '已自动保存' })
+        if (fadeRef.current !== null) window.clearTimeout(fadeRef.current)
+        fadeRef.current = window.setTimeout(() => {
+          setSaveState(prev => (prev.kind === 'saved' ? { kind: 'idle', text: '' } : prev))
+        }, 1600)
+      }
     } catch (error) {
       setSaveState({ kind: 'error', text: String(error) })
     } finally {
@@ -164,6 +223,7 @@ export default function App() {
     void Promise.all([api.config(), api.styles()])
       .then(([value, list]) => {
         latestConfigRef.current = value
+        lastSavedConfigRef.current = value
         setConfig(value)
         setStyles(list)
       })
@@ -182,6 +242,9 @@ export default function App() {
         if (!prev) return prev
         const next = { ...prev, active_style: id }
         latestConfigRef.current = next
+        if (lastSavedConfigRef.current) {
+          lastSavedConfigRef.current = { ...lastSavedConfigRef.current, active_style: id }
+        }
         return next
       })
     })

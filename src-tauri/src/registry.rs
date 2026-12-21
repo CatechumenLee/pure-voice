@@ -158,19 +158,31 @@ async fn read_bounded(response: reqwest::Response, limit: usize) -> Result<Vec<u
 }
 
 fn describe_network_error(error: reqwest::Error, action: &str) -> anyhow::Error {
-    if error.is_timeout() {
-        anyhow!("{action}超时，请检查网络或代理设置")
+    let kind = if error.is_timeout() {
+        "请求超时"
     } else if error.is_connect() {
-        anyhow!("{action}连接失败（DNS、网络或代理不可达）")
+        "连接失败（DNS、网络或代理不可达）"
+    } else if error.is_decode() {
+        "响应解码异常"
+    } else if error.is_request() {
+        "请求或代理配置异常"
     } else {
-        let reason = if error.is_decode() {
-            "响应解码异常"
-        } else if error.is_request() {
-            "请求或代理配置异常"
-        } else {
-            "网络通信异常"
-        };
-        anyhow!("{action}失败（{reason}）")
+        "网络通信异常"
+    };
+    let mut detail = String::new();
+    let mut src: Option<&(dyn std::error::Error + 'static)> = std::error::Error::source(&error);
+    while let Some(cause) = src {
+        detail = cause.to_string();
+        src = cause.source();
+    }
+    if detail.trim().is_empty() {
+        detail = error.without_url().to_string();
+    }
+    let clipped: String = detail.trim().chars().take(120).collect();
+    if clipped.is_empty() {
+        anyhow!("{action}失败：{kind}")
+    } else {
+        anyhow!("{action}失败：{kind}（{clipped}）")
     }
 }
 
