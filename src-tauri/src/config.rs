@@ -178,9 +178,16 @@ impl Default for Registry {
     }
 }
 
+pub const CURRENT_CONFIG_VERSION: u32 = 1;
+fn default_config_version() -> u32 {
+    CURRENT_CONFIG_VERSION
+}
+
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(default)]
 pub struct Config {
+    #[serde(default = "default_config_version")]
+    pub config_version: u32,
     pub general: General,
     pub asr: Asr,
     pub llm: Llm,
@@ -191,6 +198,7 @@ pub struct Config {
 impl Default for Config {
     fn default() -> Self {
         Self {
+            config_version: CURRENT_CONFIG_VERSION,
             general: General::default(),
             asr: Asr::default(),
             llm: Llm::default(),
@@ -199,6 +207,30 @@ impl Default for Config {
             remove_trailing_period: false,
         }
     }
+}
+fn validate_url(raw: &str, schemes: &[&str], label: &str) -> Result<()> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Ok(());
+    }
+    let parsed = url::Url::parse(trimmed).map_err(|_| anyhow::anyhow!("{label}格式无效"))?;
+    if !schemes.contains(&parsed.scheme())
+        || parsed.host().is_none()
+        || parsed.fragment().is_some()
+    {
+        bail!("{label}格式无效");
+    }
+    Ok(())
+}
+fn validate_proxy(proxy: &Proxy, label: &str) -> Result<()> {
+    if matches!(proxy.mode, ProxyMode::Custom) {
+        validate_url(
+            &proxy.url,
+            &["http", "https", "socks5", "socks5h"],
+            label,
+        )?;
+    }
+    Ok(())
 }
 impl Config {
     pub fn validate(&self) -> Result<()> {
@@ -219,6 +251,12 @@ impl Config {
         {
             bail!("整理风格、温度或超时设置无效");
         }
+        validate_url(&self.asr.url, &["ws", "wss"], "ASR WebSocket URL")?;
+        validate_url(&self.llm.base_url, &["http", "https"], "LLM Base URL")?;
+        validate_url(&self.registry.url, &["http", "https"], "风格资源库 URL")?;
+        validate_proxy(&self.asr.proxy, "ASR 代理 URL")?;
+        validate_proxy(&self.llm.proxy, "LLM 代理 URL")?;
+        validate_proxy(&self.registry.proxy, "资源库代理 URL")?;
         Ok(())
     }
 }
@@ -681,5 +719,21 @@ mod tests {
         assert_eq!(stats.apps.get("VS Code"), Some(&1));
         store.record_stats(&h).unwrap();
         assert_eq!(store.stats().unwrap().total_sessions, 2);
+    }
+    #[test]
+    fn validates_urls_and_preserves_config_version() {
+        let mut cfg = Config::default();
+        assert_eq!(cfg.config_version, CURRENT_CONFIG_VERSION);
+        assert!(cfg.validate().is_ok());
+        cfg.asr.url = "https://not-ws.example.com".into();
+        assert!(cfg.validate().is_err());
+        cfg.asr.url = "wss://dashscope.aliyuncs.com/api-ws/v1/inference".into();
+        cfg.llm.proxy = Proxy {
+            mode: ProxyMode::Custom,
+            url: "ftp://bad-proxy".into(),
+        };
+        assert!(cfg.validate().is_err());
+        cfg.llm.proxy.url = "socks5h://127.0.0.1:7890".into();
+        assert!(cfg.validate().is_ok());
     }
 }

@@ -205,25 +205,33 @@ pub async fn fetch_pack_for_import(cfg: &Registry, pack_id: &str) -> Result<Impo
         .join(&format!("packs/{id}/download"))
         .context("资源库路径无效")?;
     let client = build_client(cfg, 25)?;
-    if let Ok(resp) = client.get(download_url).send().await {
-        if let Ok(bytes) = read_bounded(resp, MAX_ZIP_BYTES).await {
-            if let Ok(pack) = parse_archive_bytes(&bytes) {
-                return Ok(pack);
-            }
+    let resp = client
+        .get(download_url)
+        .send()
+        .await
+        .map_err(|_| anyhow!("无法连接风格资源库下载风格包"))?;
+    let status = resp.status();
+    if matches!(
+        status,
+        reqwest::StatusCode::NOT_FOUND
+            | reqwest::StatusCode::METHOD_NOT_ALLOWED
+            | reqwest::StatusCode::NOT_IMPLEMENTED
+    ) {
+        // 仅当远端不支持 ZIP 下载接口时，回退到详情 JSON 接口
+        let detail = pack_detail(cfg, id).await?;
+        let prompt = strip_selection_prompt(&detail.prompt);
+        if prompt.trim().is_empty() {
+            bail!("风格包缺少可用 Prompt");
         }
+        let name = if detail.name.trim().is_empty() {
+            detail.id
+        } else {
+            detail.name
+        };
+        return Ok(ImportedPack { name, prompt });
     }
-    // 兼容只提供详情 JSON 的轻量源
-    let detail = pack_detail(cfg, id).await?;
-    let prompt = strip_selection_prompt(&detail.prompt);
-    if prompt.trim().is_empty() {
-        bail!("风格包缺少可用 Prompt");
-    }
-    let name = if detail.name.trim().is_empty() {
-        detail.id
-    } else {
-        detail.name
-    };
-    Ok(ImportedPack { name, prompt })
+    let bytes = read_bounded(resp, MAX_ZIP_BYTES).await?;
+    parse_archive_bytes(&bytes)
 }
 
 fn safe_entry_name(name: &str) -> Result<&str> {

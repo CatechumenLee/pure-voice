@@ -16,7 +16,7 @@ PureVoice 是一款轻量、纯粹的 Windows 在线 AI 语音输入法（Tauri 
 
 ### 环境要求
 
-- Windows 10 / 11（已内置 WebView2 Runtime）
+- Windows 10 / 11（Windows 11 已预装 WebView2 Runtime；Windows 10 若缺失需安装 Microsoft Edge WebView2 Runtime）
 - Node.js 20+
 - Rust stable (`x86_64-pc-windows-msvc`) + Visual Studio 2022 C++ Build Tools（含 Windows SDK）
 

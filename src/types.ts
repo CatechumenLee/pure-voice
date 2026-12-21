@@ -77,6 +77,7 @@ export interface PackDetail {
   prompt: string
 }
 export interface Config {
+  config_version?: number
   general: General
   asr: Asr
   llm: Llm
